@@ -167,19 +167,42 @@ def push(clone_dir: pathlib.Path, branch: str, push_repo: str | None):
 
 
 def allwpilib_to_mostrobotpy(args: argparse.Namespace, work_dir: pathlib.Path):
-    wpilib_bin_version = args.wpilib_bin_version
+    allwpilib_clone = work_dir / "allwpilib"
+    subprocess.check_call(["git", "clone", ALLWPILIB_REPO, allwpilib_clone])
+    subprocess.check_call(
+        ["git", "checkout", "--detach", args.allwpilib_ref], cwd=allwpilib_clone
+    )
+    sha = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=allwpilib_clone, text=True
+    ).strip()
+
+    # The wpilib version plugin publishes `git describe` (with a 9 character hash) without the
+    # leading 'v', e.g. 2027.1-1.0-beta-12-g9e227bd4c, or exactly the tag for a release
+    wpilib_bin_version = (
+        subprocess.check_output(
+            ["git", "describe", "--tags", "--match", "v*", "--abbrev=9", "HEAD"],
+            cwd=allwpilib_clone,
+            text=True,
+        )
+        .strip()
+        .removeprefix("v")
+    )
     is_development_build = is_development_version(wpilib_bin_version)
     verify_published(wpilib_bin_version, is_development_build)
 
-    with (REPO_ROOT / "gradle/libs.versions.toml").open("rb") as f:
+    with (allwpilib_clone / "gradle/libs.versions.toml").open("rb") as f:
         mrclib_version = tomllib.load(f)["versions"]["mrclib"]
+
+    print(
+        f"Syncing allwpilib {sha} (wpilib {wpilib_bin_version}, mrclib {mrclib_version})"
+    )
 
     mostrobotpy_clone = work_dir / "mostrobotpy"
     subprocess.check_call(["git", "clone", MOSTROBOTPY_REPO, mostrobotpy_clone])
 
     run_copybara(
         ALLWPILIB_TO_MOSTROBOTPY_WORKFLOWS[args.method],
-        None,
+        f"{allwpilib_clone.as_uri()} {sha}",
         mostrobotpy_clone,
         args.last_rev,
         args.force,
@@ -262,18 +285,17 @@ def main():
         help="Pushes changes from the allwpilib mirror to mostrobotpy",
     )
     allwpilib_to_mostrobotpy_parser.add_argument(
+        "--allwpilib_ref",
+        required=True,
+        help="allwpilib commit or tag to sync. Its wpilib build must already be published",
+    )
+    allwpilib_to_mostrobotpy_parser.add_argument(
         "--method",
         choices=ALLWPILIB_TO_MOSTROBOTPY_WORKFLOWS.keys(),
         default="squash",
         help="squash: one 3-way merged commit (default). iterative: one commit per allwpilib PR, "
         "overwriting mostrobotpy's copy of the synced files; only use right after a "
         "mostrobotpy -> allwpilib sync has landed",
-    )
-    allwpilib_to_mostrobotpy_parser.add_argument(
-        "--wpilib_bin_version",
-        required=True,
-        type=str,
-        help="The wpilib version as hosted on artifactory. Development builds (with a -<count>-g<hash> suffix) are downloaded from the development repository, everything else from release",
     )
     allwpilib_to_mostrobotpy_parser.add_argument(
         "--push_repo",
