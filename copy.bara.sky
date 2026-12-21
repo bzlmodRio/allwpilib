@@ -299,9 +299,11 @@ def define_mostrobotpy_to_allwpilib():
             url = "https://github.com/robotpy/mostrobotpy.git",
             ref = "main",
         ),
+        # run_copybara.py points this at its clone of allwpilib (--git-destination-url)
         destination = git.destination(
             url = "https://github.com/OVERRIDE_ME/OVERRIDE_ME",
             fetch = "main",
+            # Must match MOSTROBOTPY_TO_ALLWPILIB_BRANCH in run_copybara.py
             push = "copybara_mostrobotpy_to_allwpilib",
         ),
         destination_files = destination_files,
@@ -422,10 +424,13 @@ def define_allwpilib_to_mostrobotpy():
         url = "https://github.com/wpilibsuite/allwpilib.git",
         ref = "main",
     )
-    destination = git.github_destination(
+
+    # run_copybara.py points this at its clone of mostrobotpy (--git-destination-url). Plain
+    # git.destination, since github_destination only accepts GitHub URLs
+    destination = git.destination(
         url = "https://github.com/OVERRIDE_ME/OVERRIDE_ME",
         fetch = "main",
-        # run_copybara.py overrides this with --git-destination-push
+        # Must match ALLWPILIB_TO_MOSTROBOTPY_BRANCH in run_copybara.py
         push = "copybara_allwpilib_to_mostrobotpy",
     )
     author = authoring.pass_thru("robotpy-bot <61093798+robotpy-bot@users.noreply.github.com>")

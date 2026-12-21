@@ -1,12 +1,18 @@
 #!/usr/bin/env python
+"""
+Syncs the RobotPy code between allwpilib and mostrobotpy with copybara (see copy.bara.sky).
+
+Both directions work in fresh clones under --work_dir. Copybara commits to a sync branch in a clone
+of the destination's main, which is then force pushed to --push_repo (e.g. your fork), if given.
+"""
 
 import argparse
 import dataclasses
 import json
-import os
 import pathlib
 import re
 import subprocess
+import tempfile
 import tomllib
 import urllib.request
 
@@ -18,7 +24,10 @@ MAVEN_METADATA_PATH = "org/wpilib/wpiutil/wpiutil-cpp/maven-metadata.xml"
 COMMITTER_NAME = "robotpy-bot"
 COMMITTER_EMAIL = "61093798+robotpy-bot@users.noreply.github.com"
 
+# Branches copybara commits to in the destination clone. Must match the push branches in
+# copy.bara.sky
 ALLWPILIB_TO_MOSTROBOTPY_BRANCH = "copybara_allwpilib_to_mostrobotpy"
+MOSTROBOTPY_TO_ALLWPILIB_BRANCH = "copybara_mostrobotpy_to_allwpilib"
 
 # --method choices for allwpilib -> mostrobotpy, and the copy.bara.sky workflow each one runs.
 # See the comments on those workflows for the tradeoffs
@@ -30,44 +39,47 @@ ALLWPILIB_TO_MOSTROBOTPY_WORKFLOWS = {
     "iterative": "allwpilib_to_mostrobotpy_iterative",
 }
 
+# The repositories synced between
+MOSTROBOTPY_REPO = "https://github.com/robotpy/mostrobotpy.git"
+ALLWPILIB_REPO = "https://github.com/wpilibsuite/allwpilib.git"
+
+REPO_ROOT = (pathlib.Path(__file__).parent / "../../..").resolve()
+
 
 @dataclasses.dataclass
 class CopybaraConfig:
-    # Needed to run the additional updates for updating the rdev file
-    mostrobotpy_local_repo_path: str | None = None
-
-    # Settings for migrating to a fork that you own
+    # Where to push the sync branches, e.g. your forks
     mostrobotpy_fork_repo: str | None = None
     allwpilib_fork_repo: str | None = None
-    robotpy_commandsv2_fork_repo: str | None = None
-
-    # Settings for truth repositories
-    mostrobotpy_truth_repo: str = "https://github.com/robotpy/mostrobotpy.git"
-    mostrobotpy_truth_branch: str = "2027"
-
-    allwpilib_truth_repo: str = "https://github.com/wpilibsuite/allwpilib.git"
-    allwpilib_truth_branch: str = "2027"
 
 
 def run_copybara(
-    copybara_file: pathlib.Path,
-    migration: str,
-    destination_url: str,
+    workflow: str,
+    source_ref: str | None,
+    destination_clone: pathlib.Path,
     last_rev: str | None,
     force: bool,
     verbose: bool,
-    push_branch: str | None = None,
 ):
+    """
+    Runs a copybara workflow, which commits to its push branch in the destination clone.
+    source_ref is the origin revision to migrate, as "<url> <ref>" to read it from somewhere other
+    than the url in copy.bara.sky. Defaults to the head of the workflow's origin ref
+    """
     args = [
         "bazel",
         "run",
         "//:copybara",
         "--",
         "migrate",
-        str(copybara_file),
-        migration,
+        str(REPO_ROOT / "copy.bara.sky"),
+        workflow,
+    ]
+    if source_ref:
+        args.append(source_ref)
+    args += [
         "--git-destination-url",
-        destination_url,
+        destination_clone.as_uri(),
         "--git-destination-non-fast-forward",
         "--git-committer-name",
         COMMITTER_NAME,
@@ -75,8 +87,6 @@ def run_copybara(
         COMMITTER_EMAIL,
     ]
 
-    if push_branch:
-        args += ["--git-destination-push", push_branch]
     if last_rev:
         args += ["--last-rev", last_rev]
     if force:
@@ -84,30 +94,7 @@ def run_copybara(
     if verbose:
         args.append("--verbose")
 
-    subprocess.check_call(args)
-
-
-def checkout_branch(auto_delete_branch: bool, branch_name: str):
-    """
-    This will attempt run a fetch on the repository in the cwd and checkout the given branch.
-
-    If the branch currently exists locally, it will be deleted before the fetch happens.
-    """
-    # Check if the magic branch exists locally, and if so attempt to delete it
-    ret = subprocess.call(["git", "rev-parse", "--verify", branch_name])
-    branch_exists = ret == 0
-    if branch_exists:
-        if not auto_delete_branch:
-            ans = input(f"Delete local branch {branch_name}?")
-            if ans.lower() != "y":
-                raise RuntimeError(
-                    f"You must delete your local copy of {branch_name} before the script can finish"
-                )
-
-        subprocess.check_call(["git", "branch", "-D", branch_name])
-
-    subprocess.check_call(["git", "fetch", "--all"])
-    subprocess.check_call(["git", "checkout", branch_name])
+    subprocess.check_call(args, cwd=REPO_ROOT)
 
 
 def is_development_version(version: str) -> bool:
@@ -133,10 +120,13 @@ def verify_published(wpilib_bin_version: str, is_development_build: bool):
 
 
 def update_mostrobotpy_rdev(
-    wpilib_bin_version: str, mrclib_version, is_development_build: bool
+    mostrobotpy_clone: pathlib.Path,
+    wpilib_bin_version: str,
+    mrclib_version: str,
+    is_development_build: bool,
 ):
-    with open("rdev.toml") as f:
-        contents = f.read()
+    rdev_file = mostrobotpy_clone / "rdev.toml"
+    contents = rdev_file.read_text()
 
     artifactory_path = get_artifactory_path(is_development_build)
 
@@ -157,86 +147,100 @@ def update_mostrobotpy_rdev(
         'mrclib_bin_url = ".*"', f'mrclib_bin_url = "{artifactory_path}"', contents
     )
 
-    with open("rdev.toml", "w") as f:
-        f.write(contents)
-
-    subprocess.check_call(["git", "add", "."])
-    subprocess.check_call(["git", "commit", "-m", "Updated dependencies"])
+    rdev_file.write_text(contents)
 
 
-def allwpilib_to_mostrobotpy(
-    copybara_file: pathlib.Path,
-    mostrobotpy_local_repository: str,
-    mostrobotpy_fork_repo: str,
-    method: str,
-    wpilib_bin_version: str,
-    mrclib_version: str,
-    is_development_build: bool,
-    auto_delete_branch: bool,
-    last_rev: str | None,
-    force: bool,
-    verbose: bool,
-):
+def commit_all(repo: pathlib.Path, message: str):
+    """Commits every change in repo, if there are any"""
+    subprocess.check_call(["git", "add", "-A"], cwd=repo)
+    if subprocess.call(["git", "diff", "--cached", "--quiet"], cwd=repo) != 0:
+        subprocess.check_call(["git", "commit", "-m", message], cwd=repo)
+
+
+def push(clone_dir: pathlib.Path, branch: str, push_repo: str | None):
+    if push_repo:
+        subprocess.check_call(
+            ["git", "push", "--force", push_repo, f"{branch}:{branch}"], cwd=clone_dir
+        )
+    else:
+        print(f"Left the result on branch {branch} in {clone_dir}")
+
+
+def allwpilib_to_mostrobotpy(args: argparse.Namespace, work_dir: pathlib.Path):
+    wpilib_bin_version = args.wpilib_bin_version
+    is_development_build = is_development_version(wpilib_bin_version)
+    verify_published(wpilib_bin_version, is_development_build)
+
+    with (REPO_ROOT / "gradle/libs.versions.toml").open("rb") as f:
+        mrclib_version = tomllib.load(f)["versions"]["mrclib"]
+
+    mostrobotpy_clone = work_dir / "mostrobotpy"
+    subprocess.check_call(["git", "clone", MOSTROBOTPY_REPO, mostrobotpy_clone])
 
     run_copybara(
-        copybara_file,
-        ALLWPILIB_TO_MOSTROBOTPY_WORKFLOWS[method],
-        mostrobotpy_fork_repo,
-        last_rev,
-        force,
-        verbose,
-        push_branch=ALLWPILIB_TO_MOSTROBOTPY_BRANCH,
+        ALLWPILIB_TO_MOSTROBOTPY_WORKFLOWS[args.method],
+        None,
+        mostrobotpy_clone,
+        args.last_rev,
+        args.force,
+        args.verbose,
     )
 
-    os.chdir(mostrobotpy_local_repository)
-    checkout_branch(auto_delete_branch, ALLWPILIB_TO_MOSTROBOTPY_BRANCH)
-    update_mostrobotpy_rdev(wpilib_bin_version, mrclib_version, is_development_build)
+    subprocess.check_call(
+        ["git", "checkout", ALLWPILIB_TO_MOSTROBOTPY_BRANCH], cwd=mostrobotpy_clone
+    )
+    update_mostrobotpy_rdev(
+        mostrobotpy_clone, wpilib_bin_version, mrclib_version, is_development_build
+    )
+    commit_all(mostrobotpy_clone, "Updated dependencies")
 
     # Run black
-    subprocess.check_call(["black", "."])
-    subprocess.check_call(["git", "add", "-A"])
-    subprocess.call(["git", "commit", "-m", "Run black"])
+    subprocess.check_call(["black", "."], cwd=mostrobotpy_clone)
+    commit_all(mostrobotpy_clone, "Run black")
 
-    subprocess.check_call(["git", "push", "-f"])
+    push(mostrobotpy_clone, ALLWPILIB_TO_MOSTROBOTPY_BRANCH, args.push_repo)
 
 
-def mostrobotpy_to_allwpilib(
-    copybara_file: pathlib.Path,
-    allwpilib_fork,
-    last_rev: str | None,
-    force: bool,
-    verbose: bool,
-):
+def mostrobotpy_to_allwpilib(args: argparse.Namespace, work_dir: pathlib.Path):
+    allwpilib_clone = work_dir / "allwpilib"
+    subprocess.check_call(["git", "clone", ALLWPILIB_REPO, allwpilib_clone])
+
     run_copybara(
-        copybara_file,
         "mostrobotpy_to_allwpilib",
-        allwpilib_fork,
-        last_rev,
-        force,
-        verbose,
+        None,
+        allwpilib_clone,
+        args.last_rev,
+        args.force,
+        args.verbose,
     )
+
+    push(allwpilib_clone, MOSTROBOTPY_TO_ALLWPILIB_BRANCH, args.push_repo)
 
 
 def load_user_config() -> CopybaraConfig:
-    script_dir = pathlib.Path(__file__).parent
-    user_config_file = script_dir / ".copybara.json"
-    if os.path.exists(user_config_file):
+    user_config_file = pathlib.Path(__file__).parent / ".copybara.json"
+    if user_config_file.exists():
         print(f"Loading user config from '{user_config_file}'")
-        with open(user_config_file, "r") as f:
-            json_config = json.load(f)
+        json_config = json.loads(user_config_file.read_text())
     else:
         print(
             f"No user config present at '{user_config_file}', no defaults will be loaded"
         )
         json_config = {}
 
-    return CopybaraConfig(**json_config)
+    known_fields = {field.name for field in dataclasses.fields(CopybaraConfig)}
+    for key in json_config.keys() - known_fields:
+        print(f"Ignoring unused user config setting '{key}'")
+
+    return CopybaraConfig(
+        **{key: value for key, value in json_config.items() if key in known_fields}
+    )
 
 
 def main():
     user_config = load_user_config()
 
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(
         dest="migration", required=True, help="Available commands"
     )
@@ -247,13 +251,10 @@ def main():
         "--last_rev",
         help="Origin revision that was last migrated. Only needed if copybara cannot find the RevId label in the destination history",
     )
-
-    def add_allwpilib_fork_arg(subparser):
-        subparser.add_argument(
-            "--allwpilib_fork_repo",
-            default=user_config.allwpilib_fork_repo,
-            help="URL to your github fork of allwpilib that you have write permissions for",
-        )
+    parser.add_argument(
+        "--work_dir",
+        help="Directory for the clones. Defaults to a temporary directory that is deleted afterwards",
+    )
 
     # allwpilib -> mostrobotpy
     allwpilib_to_mostrobotpy_parser = subparsers.add_parser(
@@ -275,20 +276,10 @@ def main():
         help="The wpilib version as hosted on artifactory. Development builds (with a -<count>-g<hash> suffix) are downloaded from the development repository, everything else from release",
     )
     allwpilib_to_mostrobotpy_parser.add_argument(
-        "--mostrobotpy_local_repo_path",
-        default=user_config.mostrobotpy_local_repo_path,
-        help="Path on your local computer to a mostrobotpy clone",
-    )
-    allwpilib_to_mostrobotpy_parser.add_argument(
-        "--mostrobotpy_fork_repo",
+        "--push_repo",
         default=user_config.mostrobotpy_fork_repo,
-        help="URL to your github fork of mostrobotpy that you have write permissions for",
-    )
-    allwpilib_to_mostrobotpy_parser.add_argument(
-        "-y",
-        "--auto_delete_branch",
-        action="store_true",
-        help="If present, will automatically delete the local version of the copybara branch if it exists. Otherwise you will be prompted if it is ok to delete",
+        help="Repository to force push the sync branch to, e.g. your mostrobotpy fork. "
+        "Without one, the result is only left in the clone",
     )
 
     # mostrobotpy -> allwpilib
@@ -296,58 +287,29 @@ def main():
         "mostrobotpy_to_allwpilib",
         help="Pulls changes from the mostrobotpy source of truth to this mirror",
     )
-    add_allwpilib_fork_arg(mostrobotpy_to_allwpilib_parser)
-
-    script_dir = pathlib.Path(__file__).parent
-    copybara_file = script_dir / "../../../copy.bara.sky"
+    mostrobotpy_to_allwpilib_parser.add_argument(
+        "--push_repo",
+        default=user_config.allwpilib_fork_repo,
+        help="Repository to force push the sync branch to, e.g. your allwpilib fork. "
+        "Without one, the result is only left in the clone",
+    )
 
     args = parser.parse_args()
 
     if args.migration == "allwpilib_to_mostrobotpy":
-        if args.mostrobotpy_local_repo_path is None:
-            raise RuntimeError(
-                "You mist specify mostrobotpy_local_repo_path, either on the command line or in your user config"
-            )
-        if args.mostrobotpy_fork_repo is None:
-            raise RuntimeError(
-                "You mist specify mostrobotpy_fork_repo, either on the command line or in your user config"
-            )
-
-        versions_file = script_dir / "../../../gradle/libs.versions.toml"
-        with versions_file.open("rb") as f:
-            versions = tomllib.load(f)["versions"]
-        mrclib_version = versions["mrclib"]
-
-        is_development_build = is_development_version(args.wpilib_bin_version)
-        verify_published(args.wpilib_bin_version, is_development_build)
-
-        allwpilib_to_mostrobotpy(
-            copybara_file,
-            args.mostrobotpy_local_repo_path,
-            args.mostrobotpy_fork_repo,
-            args.method,
-            args.wpilib_bin_version,
-            mrclib_version,
-            is_development_build,
-            args.auto_delete_branch,
-            args.last_rev,
-            args.force,
-            args.verbose,
-        )
+        migrate = allwpilib_to_mostrobotpy
     elif args.migration == "mostrobotpy_to_allwpilib":
-        if args.allwpilib_fork_repo is None:
-            raise RuntimeError(
-                "You mist specify allwpilib_fork_repo, either on the command line or in your user config"
-            )
-        mostrobotpy_to_allwpilib(
-            copybara_file,
-            args.allwpilib_fork_repo,
-            args.last_rev,
-            args.force,
-            args.verbose,
-        )
+        migrate = mostrobotpy_to_allwpilib
     else:
         raise RuntimeError(f"Unexpected migration {args.migration}")
+
+    if args.work_dir:
+        work_dir = pathlib.Path(args.work_dir).resolve()
+        work_dir.mkdir(parents=True, exist_ok=True)
+        migrate(args, work_dir)
+    else:
+        with tempfile.TemporaryDirectory(prefix="copybara_") as tmp:
+            migrate(args, pathlib.Path(tmp))
 
 
 if __name__ == "__main__":
