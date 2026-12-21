@@ -39,7 +39,7 @@ ALLWPILIB_TO_MOSTROBOTPY_WORKFLOWS = {
     "iterative": "allwpilib_to_mostrobotpy_iterative",
 }
 
-# The repositories synced between
+# The repositories synced between (the origin urls in copy.bara.sky)
 MOSTROBOTPY_REPO = "https://github.com/robotpy/mostrobotpy.git"
 ALLWPILIB_REPO = "https://github.com/wpilibsuite/allwpilib.git"
 
@@ -168,7 +168,7 @@ def push(clone_dir: pathlib.Path, branch: str, push_repo: str | None):
 
 def allwpilib_to_mostrobotpy(args: argparse.Namespace, work_dir: pathlib.Path):
     allwpilib_clone = work_dir / "allwpilib"
-    subprocess.check_call(["git", "clone", ALLWPILIB_REPO, allwpilib_clone])
+    subprocess.check_call(["git", "clone", args.allwpilib_repo, allwpilib_clone])
     subprocess.check_call(
         ["git", "checkout", "--detach", args.allwpilib_ref], cwd=allwpilib_clone
     )
@@ -198,7 +198,7 @@ def allwpilib_to_mostrobotpy(args: argparse.Namespace, work_dir: pathlib.Path):
     )
 
     mostrobotpy_clone = work_dir / "mostrobotpy"
-    subprocess.check_call(["git", "clone", MOSTROBOTPY_REPO, mostrobotpy_clone])
+    subprocess.check_call(["git", "clone", args.mostrobotpy_repo, mostrobotpy_clone])
 
     run_copybara(
         ALLWPILIB_TO_MOSTROBOTPY_WORKFLOWS[args.method],
@@ -226,11 +226,16 @@ def allwpilib_to_mostrobotpy(args: argparse.Namespace, work_dir: pathlib.Path):
 
 def mostrobotpy_to_allwpilib(args: argparse.Namespace, work_dir: pathlib.Path):
     allwpilib_clone = work_dir / "allwpilib"
-    subprocess.check_call(["git", "clone", ALLWPILIB_REPO, allwpilib_clone])
+    subprocess.check_call(["git", "clone", args.allwpilib_repo, allwpilib_clone])
+
+    # mostrobotpy's main. Only name the repository if it isn't the one in copy.bara.sky
+    source_ref = None
+    if args.mostrobotpy_repo != MOSTROBOTPY_REPO:
+        source_ref = f"{args.mostrobotpy_repo} main"
 
     run_copybara(
         "mostrobotpy_to_allwpilib",
-        None,
+        source_ref,
         allwpilib_clone,
         args.last_rev,
         args.force,
@@ -277,6 +282,16 @@ def main():
     parser.add_argument(
         "--work_dir",
         help="Directory for the clones. Defaults to a temporary directory that is deleted afterwards",
+    )
+    parser.add_argument(
+        "--mostrobotpy_repo",
+        default=MOSTROBOTPY_REPO,
+        help="mostrobotpy repository to sync with (its main branch), e.g. a fork for testing",
+    )
+    parser.add_argument(
+        "--allwpilib_repo",
+        default=ALLWPILIB_REPO,
+        help="allwpilib repository to sync with (its main branch), e.g. a fork for testing",
     )
 
     # allwpilib -> mostrobotpy
