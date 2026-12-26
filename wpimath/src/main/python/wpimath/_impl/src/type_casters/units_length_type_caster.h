@@ -36,20 +36,20 @@ template <> struct handle_type_name<wpi::units::millimeters> {
   static constexpr auto name = _("wpimath.units.millimeters");
 };
 
-template <> struct handle_type_name<wpi::units::centimeter_t> {
-  static constexpr auto name = _("wpimath.units.centimeters");
-};
-
-template <> struct handle_type_name<wpi::units::centimeters> {
-  static constexpr auto name = _("wpimath.units.centimeters");
-};
-
 template <> struct handle_type_name<wpi::units::kilometer_t> {
   static constexpr auto name = _("wpimath.units.kilometers");
 };
 
 template <> struct handle_type_name<wpi::units::kilometers> {
   static constexpr auto name = _("wpimath.units.kilometers");
+};
+
+template <> struct handle_type_name<wpi::units::centimeter_t> {
+  static constexpr auto name = _("wpimath.units.centimeters");
+};
+
+template <> struct handle_type_name<wpi::units::centimeters> {
+  static constexpr auto name = _("wpimath.units.centimeters");
 };
 
 template <> struct handle_type_name<wpi::units::foot_t> {
@@ -60,20 +60,20 @@ template <> struct handle_type_name<wpi::units::feet> {
   static constexpr auto name = _("wpimath.units.feet");
 };
 
-template <> struct handle_type_name<wpi::units::mil_t> {
-  static constexpr auto name = _("wpimath.units.mils");
-};
-
-template <> struct handle_type_name<wpi::units::mils> {
-  static constexpr auto name = _("wpimath.units.mils");
-};
-
 template <> struct handle_type_name<wpi::units::inch_t> {
   static constexpr auto name = _("wpimath.units.inches");
 };
 
 template <> struct handle_type_name<wpi::units::inches> {
   static constexpr auto name = _("wpimath.units.inches");
+};
+
+template <> struct handle_type_name<wpi::units::mil_t> {
+  static constexpr auto name = _("wpimath.units.mils");
+};
+
+template <> struct handle_type_name<wpi::units::mils> {
+  static constexpr auto name = _("wpimath.units.mils");
 };
 
 template <> struct handle_type_name<wpi::units::mile_t> {

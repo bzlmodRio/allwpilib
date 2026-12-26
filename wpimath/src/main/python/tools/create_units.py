@@ -1,88 +1,113 @@
 #!/usr/bin/env python3
 
-import io
-import inspect
-import pathlib
+"""Generate the pybind11 type casters for the C++ units headers.
+
+Each units header gets a units_<name>_type_caster.h, which maps its units to the
+names in wpimath.units. New units also need to be added to wpimath/units.py and
+to the export_type_casters headers in pyproject.toml.
+"""
+
+import argparse
+import os
 import re
-import subprocess
-import sys
-import toml
+from pathlib import Path
 
-out = {}
+# UNIT_ADD(category, singular, plural, ...), which can be split over multiple lines
+UNIT_ADD_RE = re.compile(
+    r"^UNIT_ADD(_WITH_METRIC_PREFIXES)?\(\s*\w+,\s*(\w+),\s*(\w+),", re.MULTILINE
+)
 
-for f in sorted(pathlib.Path(sys.argv[1]).glob("*.h")):
-    if f.name == "base.h":
-        continue
+# The macro adds more prefixes than this, but wpimath.units only has these
+METRIC_PREFIXES = ("nano", "micro", "milli", "kilo")
+EXTRA_METRIC_PREFIXES = {"meter": ("centi",)}
 
+# Defines the macros instead of using them
+EXCLUDED_HEADERS = {"base.hpp"}
+
+# (header, singular) of units whose names are ambiguous in wpi::units
+EXCLUDED_UNITS = {
+    ("torque.hpp", "foot_pound"),  # Also an energy unit
+}
+
+
+def find_units(contents: str) -> list[tuple[str, str]]:
+    """Returns the (singular, plural) names of the units added by a header."""
     names = []
-
-    with open(f) as fp:
-        last_line = None
-        for line in fp.readlines():
-            line = line.strip()
-            if last_line is not None:
-                line = last_line + line
-                last_line = None
-            elif line.endswith("(") or line.endswith(","):
-                last_line = line
-                continue
-
-            m = re.match(r"UNIT_ADD\(\w+, (\w+), (\w+),", line)
-            if m:
-                names.append((m.group(1), m.group(2)))
-            else:
-                m = re.match(r"UNIT_ADD_WITH_METRIC_PREFIXES\(\w+, (\w+), (\w+),", line)
-                if m:
-                    names.append((m.group(1), m.group(2)))
-                    for i in ("nano", "micro", "milli", "kilo"):
-                        names.append((f"{i}{m.group(1)}", f"{i}{m.group(2)}"))
-
-    out_name = f"units_{f.name[:-2]}_type_caster.h"
-
-    if names:
-        if True:
-            ofp = io.StringIO()
-
-            ofp.write("#pragma once\n")
-            ofp.write("\n")
-            ofp.write(f"#include <units/{f.name}>\n")
-            ofp.write("\n")
-
-            ofp.write("\nnamespace pybind11 { namespace detail {\n")
-
-            for single, double in names:
-                ofp.write(inspect.cleandoc(f"""
-                
-                    template <> struct handle_type_name<units::{single}_t> {{
-                    static constexpr auto name = _("{double}");
-                    }};
-
-                    template <> struct handle_type_name<units::{double}> {{
-                    static constexpr auto name = _("{double}");
-                    }};
-
-                """))
-                ofp.write("\n\n")
-
-            ofp.write("\n}\n}\n\n")
-
-            ofp.write(f'#include "_units_base_type_caster.h"\n')
-            ofp.write("\n")
-
-            ofp.seek(0)
-
-            content = subprocess.check_output(
-                ["clang-format"], input=ofp.getvalue(), encoding="utf-8"
-            )
-
-            with open(out_name, "w+") as fp:
-                fp.write(content)
-        else:
-            out[out_name] = sorted(
-                [f"units::{single}_t" for single, _ in names]
-                + [f"units::{single}" for single, _ in names]
-                + [f"units::{double}" for _, double in names]
-            )
+    for m in UNIT_ADD_RE.finditer(contents):
+        metric_prefixes, single, plural = m.groups()
+        names.append((single, plural))
+        if metric_prefixes:
+            prefixes = METRIC_PREFIXES + EXTRA_METRIC_PREFIXES.get(single, ())
+            names += [(f"{p}{single}", f"{p}{plural}") for p in prefixes]
+    return names
 
 
-print(toml.dumps(dict(sup=out)))
+def generate_type_caster(header_name: str, names: list[tuple[str, str]]) -> str:
+    out = f"""#pragma once
+
+#include "wpi/units/{header_name}"
+
+namespace pybind11 {{
+namespace detail {{
+"""
+
+    for single, plural in names:
+        for cpp_type in (f"{single}_t", plural):
+            out += f"""template <> struct handle_type_name<wpi::units::{cpp_type}> {{
+  static constexpr auto name = _("wpimath.units.{plural}");
+}};
+
+"""
+
+    out += """} // namespace detail
+} // namespace pybind11
+
+#include "_units_base_type_caster.h"
+"""
+    return out
+
+
+def main():
+    repo_root = Path(
+        os.environ.get("BUILD_WORKSPACE_DIRECTORY", Path(__file__).resolve().parents[5])
+    )
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--units_directory",
+        help="Optional directory containing the C++ units headers",
+        default=repo_root / "wpimath/src/main/native/include/wpi/units",
+        type=Path,
+    )
+    parser.add_argument(
+        "--output_directory",
+        help="Optional output directory for the type casters",
+        default=repo_root / "wpimath/src/main/python/wpimath/_impl/src/type_casters",
+        type=Path,
+    )
+    args = parser.parse_args()
+
+    headers = sorted(args.units_directory.glob("*.hpp"))
+    if not headers:
+        parser.error(f"no units headers found in {args.units_directory}")
+
+    args.output_directory.mkdir(parents=True, exist_ok=True)
+    for header in headers:
+        if header.name in EXCLUDED_HEADERS:
+            continue
+
+        names = [
+            (single, plural)
+            for single, plural in find_units(header.read_text(encoding="utf-8"))
+            if (header.name, single) not in EXCLUDED_UNITS
+        ]
+        if not names:
+            continue
+
+        output_file = args.output_directory / f"units_{header.stem}_type_caster.h"
+        with output_file.open("w", encoding="utf-8", newline="\n") as f:
+            f.write(generate_type_caster(header.name, names))
+
+
+if __name__ == "__main__":
+    main()

@@ -28,6 +28,22 @@ template <> struct handle_type_name<wpi::units::turns_per_second_squared> {
   static constexpr auto name = _("wpimath.units.turns_per_second_squared");
 };
 
+template <> struct handle_type_name<wpi::units::revolutions_per_minute_squared_t> {
+  static constexpr auto name = _("wpimath.units.revolutions_per_minute_squared");
+};
+
+template <> struct handle_type_name<wpi::units::revolutions_per_minute_squared> {
+  static constexpr auto name = _("wpimath.units.revolutions_per_minute_squared");
+};
+
+template <> struct handle_type_name<wpi::units::revolutions_per_minute_per_second_t> {
+  static constexpr auto name = _("wpimath.units.revolutions_per_minute_per_second");
+};
+
+template <> struct handle_type_name<wpi::units::revolutions_per_minute_per_second> {
+  static constexpr auto name = _("wpimath.units.revolutions_per_minute_per_second");
+};
+
 } // namespace detail
 } // namespace pybind11
 

@@ -1,5 +1,6 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_python//python:defs.bzl", "py_binary")
 load("//shared/bazel/rules:objectivec_rules.bzl", "wpilib_objc_library")
 
 wpilib_objc_library(
@@ -72,4 +73,9 @@ test_suite(
         ":wpinet_multicast_tests",
         ":wpinet_tests",
     ],
+)
+
+py_binary(
+    name = "run_bluetooth_regressions",
+    srcs = ["linux/run_bluetooth_regressions.py"],
 )

@@ -1,11 +1,27 @@
 #!/usr/bin/env python3
 
+import os
+import re
+from pathlib import Path
+
 import sphinxify
 from cxxheaderparser.simple import parse_string
 from semiwrap.name_transform import snake_case_transform
 
+
+def rename_identifiers(doc: str, fields: list[str]) -> str:
+    """Converts the C++ fields and functions that are mentioned in doc to their Python names."""
+    names = {name: snake_case_transform(name, "attribute") for name in fields}
+    for name in re.findall(r"\b(\w+)\(\)", doc):
+        names[name] = snake_case_transform(name, "method")
+
+    return re.sub(r"\w+", lambda m: names.get(m.group(), m.group()), doc)
+
+
 if __name__ == "__main__":
-    with open("ntcore/src/main/native/include/wpi/nt/ntcore_cpp.hpp") as fp:
+    # Set by `bazel run`. Otherwise this has to be run from the root of the repository
+    repo_root = Path(os.environ.get("BUILD_WORKSPACE_DIRECTORY", "."))
+    with open(repo_root / "ntcore/src/main/native/include/wpi/nt/ntcore_cpp.hpp") as fp:
         data = parse_string(fp.read())
 
     for c in data.namespace.namespaces["wpi"].namespaces["nt"].classes:
@@ -36,7 +52,9 @@ if __name__ == "__main__":
                     params.append((f.type, f.name, py_name, f.name, v))
 
                 if f.doxygen:
-                    docs.append(f"@param {py_name} {f.doxygen}")
+                    docs.append(
+                        f"@param {py_name} {sphinxify.process_doc(f.doxygen).strip()}"
+                    )
 
             paramstr = ",\n        ".join(
                 f"{t.format()} {n}" for t, n, _, _, _ in params
@@ -49,7 +67,12 @@ if __name__ == "__main__":
             repr_fields = ", ".join(f'"{n}"' for _, _, n, _, _ in params)
 
             doc = "\n            ".join(
-                sphinxify.process_raw("\n".join(docs)).lstrip().splitlines()
+                rename_identifiers(
+                    sphinxify.process_doc("\n".join(docs)),
+                    [name for _, name, _, _, _ in params],
+                )
+                .lstrip()
+                .splitlines()
             )
 
             print(f"""

@@ -6,27 +6,45 @@
 
 """Generate AprilTag.json from AprilTag.json.in."""
 
+import argparse
 import tomllib
 from pathlib import Path
 
 script_dir = Path(__file__).resolve().parent
 repo_root = script_dir.parent
 
-versions_file = repo_root / "gradle" / "libs.versions.toml"
-template_file = script_dir / "AprilTag.json.in"
-output_file = script_dir / "AprilTag.json"
-
 opencv_version_placeholder = "@OPENCV_VERSION@"
 
 
 def main():
-    with versions_file.open("rb") as f:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--versions_file",
+        help="Optional path to the Gradle version catalog",
+        default=repo_root / "gradle" / "libs.versions.toml",
+        type=Path,
+    )
+    parser.add_argument(
+        "--template_file",
+        help="Optional path to the vendordep template",
+        default=script_dir / "AprilTag.json.in",
+        type=Path,
+    )
+    parser.add_argument(
+        "--output_file",
+        help="Optional path to write the generated vendordep to",
+        default=script_dir / "AprilTag.json",
+        type=Path,
+    )
+    args = parser.parse_args()
+
+    with args.versions_file.open("rb") as f:
         opencv_version = tomllib.load(f)["versions"]["opencv"]
 
-    contents = template_file.read_text(encoding="utf-8").replace(
+    contents = args.template_file.read_text(encoding="utf-8").replace(
         opencv_version_placeholder, opencv_version
     )
-    with output_file.open("w", encoding="utf-8", newline="\n") as f:
+    with args.output_file.open("w", encoding="utf-8", newline="\n") as f:
         f.write(contents)
 
 

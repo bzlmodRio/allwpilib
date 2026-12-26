@@ -205,7 +205,7 @@ def define_mostrobotpy_to_allwpilib():
             project_info.wpilib_name + "/src/main/python/**",
             project_info.wpilib_name + "/src/test/python/**",
         ], exclude = [
-            project_info.wpilib_name + "/src/main/python/BUILD.bazel",
+            project_info.wpilib_name + "/src/main/python/**BUILD.bazel",
             project_info.wpilib_name + "/src/main/python/robotpy_pybind_build_info.bzl",
             project_info.wpilib_name + "/src/main/python/examples/**",
             project_info.wpilib_name + "/src/test/python/BUILD.bazel",
@@ -346,7 +346,7 @@ def define_allwpilib_to_mostrobotpy():
             project_info.wpilib_name + "/src/main/python/**",
             project_info.wpilib_name + "/src/test/python/**",
         ], exclude = [
-            project_info.wpilib_name + "/src/main/python/BUILD.bazel",
+            project_info.wpilib_name + "/src/main/python/**BUILD.bazel",
             project_info.wpilib_name + "/src/main/python/robotpy_pybind_build_info.bzl",
             project_info.wpilib_name + "/src/main/python/examples/**",
             project_info.wpilib_name + "/src/test/python/BUILD.bazel",

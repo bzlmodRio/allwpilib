@@ -25,6 +25,7 @@ dev = [
     "jinja2==3.1.6",
     "protobuf==7.36.2",
     "pytest-order",
+    "scipy>=1.11",
     "semiwrap==0.10.1",
 ]
 

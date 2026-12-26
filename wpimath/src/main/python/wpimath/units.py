@@ -192,6 +192,13 @@ gradians = float
 radians_per_second_squared = float
 degrees_per_second_squared = float
 turns_per_second_squared = float
+revolutions_per_minute_squared = float
+revolutions_per_minute_per_second = float
+
+# angular jerk
+radians_per_second_cubed = float
+degrees_per_second_cubed = float
+turns_per_second_cubed = float
 
 # angular velocity
 radians_per_second = float
@@ -411,6 +418,7 @@ slugs = float
 
 # moment of inertia
 kilogram_square_meters = float
+pound_square_inches = float
 
 # power
 watts = float

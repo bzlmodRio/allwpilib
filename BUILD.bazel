@@ -52,6 +52,7 @@ package_group(
 exports_files([
     "LICENSE.md",
     "ThirdPartyNotices.txt",
+    "gradle/libs.versions.toml",
 ])
 
 alias(
@@ -119,6 +120,8 @@ java_binary(
 write_source_files(
     name = "write_pregenerated_files",
     additional_update_targets = [
+        "//apriltag:write_apriltag",
+        "//cameraserver:write_cameraserver",
         "//ntcore:write_ntcore",
         "//wpilibc:write_wpilibc",
         "//wpilibj:write_wpilibj",
